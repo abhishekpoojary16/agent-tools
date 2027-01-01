@@ -101,13 +101,17 @@ def fix(tree):
     return answered()
 
 
+def run_printed_push(world, capsys):
+    hint = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("  git "))
+    sh(world.root, "sh", "-c", hint)
+
+
 def test_pr_is_fixed_and_kept_local(world, capsys):
     world.script = [reviewed(SERIOUS), fix, reviewed(F1="resolved")]
     assert review.review_pr(world.root, 5)
     assert world.asked == [("codex", False), ("claude", True), ("codex", False)]
     assert world.pushed() == "Add app"
-    hint = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("  git "))
-    sh(world.root, "sh", "-c", hint)  # the printed command works
+    run_printed_push(world, capsys)
     assert world.pushed() == "Fix the crash"
     files = sh(world.root, "git", "show", "--stat", "--format=%B", "agent-tools/pr-5")
     assert "Co-Authored-By: Claude" in files and "app.py" in files and "junk" not in files
@@ -164,9 +168,13 @@ def test_commits_removed_from_the_pr_do_not_come_back(world):
     assert world.pushed() == "Add app"
 
 
-def test_pushed_fix_removed_from_the_pr_does_not_come_back(world):
+@pytest.mark.parametrize("by_hand", [False, True])
+def test_pushed_fix_removed_from_the_pr_does_not_come_back(world, capsys, by_hand):
     world.script = [reviewed(SERIOUS), fix, reviewed(F1="resolved"), reviewed(), answered()]
-    assert review.review_pr(world.root, 5, push=True)
+    assert review.review_pr(world.root, 5, push=not by_hand)
+    if by_hand:
+        run_printed_push(world, capsys)
+    assert world.pushed() == "Fix the crash"
     world.move_pr(world.head)
     assert not review.review_pr(world.root, 5, push=True)
     assert "Fixes by" not in world.posted[1] and world.pushed() == "Add app"
@@ -198,8 +206,7 @@ def test_push_command_quotes_the_branch_name(world, capsys):
     sh(world.remote, "git", "branch", world.target, "topic")
     world.script = [reviewed(SERIOUS), fix, reviewed(F1="resolved")]
     assert review.review_pr(world.root, 5)
-    hint = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("  git "))
-    sh(world.root, "sh", "-c", hint)
+    run_printed_push(world, capsys)
     assert world.pushed() == "Fix the crash"
 
 
