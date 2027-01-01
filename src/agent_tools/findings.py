@@ -85,4 +85,7 @@ class Findings(list):
             cells = (f.id, f.title, f.severity, status, f.response, f.reply)
             clean = (c.replace("|", "\\|").replace("\n", " ") for c in cells)
             rows.append(f"| {' | '.join(clean)} |")
+        for f in self:
+            if f.status == "open":
+                rows.append(f"\n**{f.id}: {f.title}** ({f.location})\n\n{f.detail}")
         return "\n".join(rows)

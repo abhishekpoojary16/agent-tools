@@ -6,7 +6,7 @@ import pytest
 
 from agent_tools import Stop, cli, review, shell
 
-SERIOUS = {"title": "Crash", "severity": "serious", "detail": "d", "location": "app.py:1"}
+SERIOUS = {"title": "Crash", "severity": "serious", "detail": "Why", "location": "app.py:1"}
 CLAUDE = "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"
 
 
@@ -43,7 +43,7 @@ class World:
         sh(self.root, "git", "switch", "-q", "main")
         self.script, self.asked, self.posted, self.prompts = [], [], [], []
         self.issue = {"title": "I", "body": "old", "state": "open", "author_association": "OWNER"}
-        self.full_name = "a/b"
+        self.full_name, self.target = "a/b", "topic"
         monkeypatch.setattr(review, "repo_name", lambda _: "a/b")
         monkeypatch.setattr(review, "discussion", lambda *_: "")
         monkeypatch.setattr(review, "api", self.api)
@@ -62,7 +62,7 @@ class World:
             return dict(self.issue)
         return {
             "state": "open", "title": "T", "body": "Closes #1",
-            "head": {"sha": self.head, "ref": "topic", "repo": {"full_name": self.full_name}},
+            "head": {"sha": self.head, "ref": self.target, "repo": {"full_name": self.full_name}},
             "base": {"sha": self.base, "repo": {"full_name": "a/b"}},
         }  # fmt: skip
 
@@ -75,7 +75,16 @@ class World:
         return step
 
     def pushed(self):
-        return sh(self.remote, "git", "log", "-1", "--format=%s", "topic")
+        return sh(self.remote, "git", "log", "-1", "--format=%s", self.target)
+
+    def add_to_pr(self, text):
+        sh(self.root, "git", "switch", "-q", "topic")
+        self.move_pr(self.commit("app.py", text))
+        sh(self.root, "git", "switch", "-q", "main")
+
+    def move_pr(self, head):
+        self.head = head
+        sh(self.root, "git", "push", "-qf", str(self.remote), f"{head}:refs/heads/topic")
 
 
 @pytest.fixture
@@ -144,16 +153,68 @@ def test_unpushed_fixes_are_not_overwritten_when_the_pr_moves(world):
         review.review_pr(world.root, 5)
 
 
+def test_commits_removed_from_the_pr_do_not_come_back(world):
+    first = world.head
+    world.add_to_pr("fine")
+    world.script = [reviewed(), reviewed(), answered()]
+    assert review.review_pr(world.root, 5)
+    world.move_pr(first)
+    assert not review.review_pr(world.root, 5, push=True)
+    assert first[:10] in world.posted[1] and "Fixes by" not in world.posted[1]
+    assert world.pushed() == "Add app"
+
+
+def test_pushed_fix_removed_from_the_pr_does_not_come_back(world):
+    world.script = [reviewed(SERIOUS), fix, reviewed(F1="resolved"), reviewed(), answered()]
+    assert review.review_pr(world.root, 5, push=True)
+    world.move_pr(world.head)
+    assert not review.review_pr(world.root, 5, push=True)
+    assert "Fixes by" not in world.posted[1] and world.pushed() == "Add app"
+
+
+def test_fixes_on_top_of_removed_commits_stop_the_run(world):
+    first = world.head
+    world.add_to_pr("another bug")
+    world.script = [reviewed(SERIOUS), fix, reviewed(F1="resolved")]
+    assert review.review_pr(world.root, 5)
+    world.move_pr(first)
+    with pytest.raises(Stop, match="never pushed"):
+        review.review_pr(world.root, 5, push=True)
+
+
+def test_pr_that_changes_during_the_review_is_not_ready(world):
+    def moved(_):
+        world.head = "0" * 40
+        return reviewed(F1="resolved")
+
+    world.script = [reviewed(SERIOUS), fix, moved]
+    with pytest.raises(Stop, match="changed during the review"):
+        review.review_pr(world.root, 5, push=True)
+    assert not world.posted and world.pushed() == "Add app"
+
+
+def test_push_command_quotes_the_branch_name(world, capsys):
+    world.target = "fix/$rate"
+    sh(world.remote, "git", "branch", world.target, "topic")
+    world.script = [reviewed(SERIOUS), fix, reviewed(F1="resolved")]
+    assert review.review_pr(world.root, 5)
+    hint = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("  git "))
+    sh(world.root, "sh", "-c", hint)
+    assert world.pushed() == "Fix the crash"
+
+
 def test_failing_tests_are_never_ready(world):
     world.script = [reviewed(), answered()]
     assert not review.review_pr(world.root, 5)
     assert "changed nothing" in world.posted[0] and "FAILED" in world.posted[0]
 
 
-def test_disagreement_goes_to_the_user(world):
+def test_disagreement_goes_to_the_user(world, capsys):
     world.script = [reviewed(SERIOUS), answered("declined"), reviewed(F1="still_open")]
     assert not review.review_pr(world.root, 5)
     assert "Needs your decision" in world.posted[0] and "reviewer says" in world.posted[0]
+    assert "**F1: Crash** (app.py:1)\n\nWhy" in world.posted[0]
+    assert "Why" in capsys.readouterr().out
 
 
 def test_rounds_are_limited(world):

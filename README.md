@@ -19,7 +19,8 @@ The description of a PR decides its scope, even if a linked issue asks for more.
 
 Each run keeps one summary comment up to date. If the agents disagree on something serious, or a
 product decision is needed, it stops and asks you. A run that is interrupted can just be started
-again. Fixes already committed on the local branch are kept.
+again. Fixes already committed on the local branch are kept. If the PR changes during a review,
+nothing is posted or pushed.
 
 ## Setup
 
