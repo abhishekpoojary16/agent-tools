@@ -11,7 +11,9 @@ CLAUDE = "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"
 
 
 def reviewed(*findings, **previous):
-    items = [{"id": i, "status": status, "reason": ""} for i, status in previous.items()]
+    items = [
+        {"id": i, "status": status, "reason": "reviewer says"} for i, status in previous.items()
+    ]
     return {"summary": "s", "previous": items, "findings": list(findings)}
 
 
@@ -39,7 +41,7 @@ class World:
         self.head = self.commit("app.py", "bug", f"Add app\n\n{CLAUDE}")
         sh(self.root, "git", "push", "-q", str(self.remote), "main", "topic")
         sh(self.root, "git", "switch", "-q", "main")
-        self.script, self.asked, self.posted = [], [], []
+        self.script, self.asked, self.posted, self.prompts = [], [], [], []
         self.issue = {"title": "I", "body": "old", "state": "open", "author_association": "OWNER"}
         self.full_name = "a/b"
         monkeypatch.setattr(review, "repo_name", lambda _: "a/b")
@@ -66,6 +68,7 @@ class World:
 
     def ask(self, agent, prompt, schema, cwd, edit=False):
         self.asked.append((agent, edit))
+        self.prompts.append(prompt)
         step = self.script.pop(0)
         if callable(step):
             step = step(cwd)
@@ -99,7 +102,10 @@ def test_pr_is_fixed_and_kept_local(world, capsys):
     assert world.pushed() == "Fix the crash"
     files = sh(world.root, "git", "show", "--stat", "--format=%B", "agent-tools/pr-5")
     assert "Co-Authored-By: Claude" in files and "app.py" in files and "junk" not in files
-    assert "Ready" in world.posted[0] and "not pushed yet" in world.posted[0]
+    assert "Ready once you push the fixes" in world.posted[0]
+    assert "Review the whole diff" in world.prompts[0] and "follow-up" not in world.prompts[0]
+    assert "follow-up" in world.prompts[2]
+    assert "+fine" in world.prompts[2].split("<latest_changes>")[-1].split("</latest_changes>")[0]
     assert sh(world.root, "git", "status", "--porcelain") == ""
 
 
@@ -107,6 +113,19 @@ def test_pr_fixes_are_pushed_on_request(world):
     world.script = [reviewed(SERIOUS), fix, reviewed(F1="resolved")]
     assert review.review_pr(world.root, 5, push=True)
     assert world.pushed() == "Fix the crash"
+    assert "Ready for you to review and merge" in world.posted[0]
+
+
+def test_secret_in_an_earlier_commit_is_not_pushed(world):
+    def leak(tree):
+        (tree / "app.py").write_text("ghp_" + "a" * 36)
+        return answered()
+
+    world.script = [reviewed(SERIOUS), leak, reviewed(F1="still_open"), fix]
+    world.script.append(reviewed(F1="resolved"))
+    with pytest.raises(Stop, match="key or token"):
+        review.review_pr(world.root, 5, push=True)
+    assert world.pushed() == "Add app"
 
 
 def test_second_run_continues_with_unpushed_fixes(world):
@@ -134,7 +153,7 @@ def test_failing_tests_are_never_ready(world):
 def test_disagreement_goes_to_the_user(world):
     world.script = [reviewed(SERIOUS), answered("declined"), reviewed(F1="still_open")]
     assert not review.review_pr(world.root, 5)
-    assert "Needs your decision" in world.posted[0]
+    assert "Needs your decision" in world.posted[0] and "reviewer says" in world.posted[0]
 
 
 def test_rounds_are_limited(world):
@@ -171,6 +190,13 @@ def test_issue_with_questions_is_only_proposed(world):
     assert not review.review_issue(world.root, 1, "claude")
     assert world.issue["body"] == "old"
     assert "Which one?" in world.posted[0] and "new" in world.posted[0]
+
+
+def test_empty_issue_text_is_refused(world):
+    world.script = [reviewed(SERIOUS), revised(" ")]
+    with pytest.raises(Stop, match="empty"):
+        review.review_issue(world.root, 1, "claude")
+    assert world.issue["body"] == "old" and not world.posted
 
 
 def test_issue_edited_meanwhile_is_not_overwritten(world):

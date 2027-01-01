@@ -38,6 +38,7 @@ class Finding:
     location: str
     status: str = "open"
     response: str = ""  # what the author said
+    reply: str = ""  # what the reviewer said about that
     declined: bool = False
     disputed: bool = False  # the reviewer insists although the author declined
 
@@ -50,6 +51,7 @@ class Findings(list):
         known = {f.id: f for f in self if f.status == "open"}
         for item in review["previous"]:
             if finding := known.get(item["id"]):
+                finding.reply = item["reason"]
                 if item["status"] == "still_open":
                     finding.disputed = finding.declined
                 else:
@@ -69,6 +71,7 @@ class Findings(list):
         return "\n\n".join(
             f"{f.id} [{f.severity}] {f.title}\nAt: {f.location}\n{f.detail}"
             + (f"\nAuthor {f.response}" if f.response else "")
+            + (f"\nReviewer: {f.reply}" if f.reply else "")
             for f in self
             if f.status == "open"
         )
@@ -76,10 +79,10 @@ class Findings(list):
     def table(self):
         if not self:
             return "No findings."
-        rows = ["| | Finding | Severity | Status | Author |", "|---|---|---|---|---|"]
+        rows = ["| | Finding | Severity | Status | Author | Reviewer |", "|---" * 6 + "|"]
         for f in self:
             status = "disputed" if f.disputed and f.status == "open" else f.status
-            cells = (f.id, f.title, f.severity, status, f.response)
+            cells = (f.id, f.title, f.severity, status, f.response, f.reply)
             clean = (c.replace("|", "\\|").replace("\n", " ") for c in cells)
             rows.append(f"| {' | '.join(clean)} |")
         return "\n".join(rows)

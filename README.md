@@ -8,11 +8,14 @@ carry messages between them.
 
 **Pull requests:** the other agent reviews, the author fixes the valid findings or says why not, your
 tests run, and the fixes are committed. This repeats until nothing serious is left, for at most four
-rounds. The fixes stay on a local branch, and the command to push them is printed. Add `--push` to
-push them for you. Merging is always up to you.
+rounds. Later rounds only check the earlier findings and the new fixes. The fixes stay on a local
+branch, and the command to push them is printed. Add `--push` to push them for you. Merging is always
+up to you.
 
 **Issues:** the same with at most two reviews. The issue text is updated if it ends up ready.
 Otherwise the proposed text is in the summary comment. Nobody starts implementing.
+
+The description of a PR decides its scope, even if a linked issue asks for more.
 
 Each run keeps one summary comment up to date. If the agents disagree on something serious, or a
 product decision is needed, it stops and asks you. A run that is interrupted can just be started
